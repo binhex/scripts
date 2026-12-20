@@ -61,10 +61,7 @@ setup() {
 }
 
 teardown() {
-    # the legacy escalation flag lives at a fixed absolute path (that is what makes
-    # the test meaningful), so it must be removed even when an assertion failed
-    rm -f "${IMAGE_BUILD_INFO_FILE}" "${LOG_FILE}" "${PROBE_TRACKER}" "${HC_OUT}" \
-        /tmp/gluetun_escalation_attempted
+    rm -f "${IMAGE_BUILD_INFO_FILE}" "${LOG_FILE}" "${PROBE_TRACKER}" "${HC_OUT}"
 }
 
 # Calls a healthcheck function in the current shell so that globals set by the
@@ -469,15 +466,9 @@ https:example.com' ]
 # incoming port check
 # ---------------------------------------------------------------------------
 
-@test "an unreachable incoming port fails the healthcheck even when a stale escalation flag exists" {
+@test "healthcheck passes with GLUETUN_INCOMING_PORT=yes without probing ifconfig.co" {
     cd "${BATS_TEST_DIRNAME}/.." || return 1
     export ENABLE_HEALTHCHECK=yes GLUETUN_INCOMING_PORT=yes HEALTHCHECK_RETRIES=1 HEALTHCHECK_COMMAND=""
-
-    # portset.sh used to write this flag before stopping the VPN as a "final
-    # escalation" and the healthcheck then suppressed itself for twice the
-    # escalation cooldown. That escalation is gone: a stale flag must not hide the
-    # failure, or the container keeps serving traffic on a dead tunnel forever.
-    date +%s > /tmp/gluetun_escalation_attempted
 
     check_internet_connectivity() { return 0; }
     check_process() { return 0; }
@@ -492,13 +483,20 @@ https:example.com' ]
             echo 'tun0: flags=4305<UP,POINTOPOINT,RUNNING>  mtu 1500'
         fi
     }
-    check_incoming_port() { return 1; }
+    # the removed reachability probe called ifconfig.co through curl; any call
+    # here means the healthcheck is still probing the third party
+    # shellcheck disable=SC2329 # invoked indirectly by utils.sh
+    curl() {
+        echo "curl:$*" >> "${PROBE_TRACKER}"
+        echo '{"port":64423,"reachable":false}'
+        return 0
+    }
 
     run healthcheck_command
     echo "Status=${status} Output=${output}"
 
-    [ "${status}" -eq 1 ]
-    [[ "${output}" == *'Incoming port healthcheck failed'* ]]
+    [ "${status}" -eq 0 ]
+    [ ! -s "${PROBE_TRACKER}" ]
 }
 
 # ---------------------------------------------------------------------------

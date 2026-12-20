@@ -431,44 +431,11 @@ function check_app_specific() {
 	return 0
 }
 
-function check_incoming_port() {
-
-	# Use shared function from utils.sh to query gluetun for the forwarded port
-	if ! get_gluetun_forwarded_port 3 2; then
-		echo "[warn] Failed to retrieve forwarded port from gluetun API"
-		return 1
-	fi
-
-	local incoming_port="${GLUETUN_FORWARDED_PORT}"
-
-	echo "[info] Verifying incoming port '${incoming_port}' reachability via external service..."
-
-	local result
-	result=$(curl_with_retry "https://ifconfig.co/port/${incoming_port}" 3 2 -s --connect-timeout 5 --max-time 15 | jq -r '.reachable' 2>/dev/null)
-
-	case "${result}" in
-		true)
-			echo "[info] Incoming port '${incoming_port}' is reachable."
-			return 0
-			;;
-		false)
-			echo "[warn] Incoming port '${incoming_port}' is NOT reachable."
-			return 1
-			;;
-		*)
-			# An unusable response means the probe service is unavailable, not that
-			# the port is broken: do not mark the container unhealthy for it.
-			echo "[warn] Unable to verify incoming port '${incoming_port}' (probe service returned '${result}'), skipping this check."
-			return 0
-			;;
-	esac
-}
-
 function healthcheck_command() {
 
 	local exit_code=0
 
-	# source in curl_with_retry function and vpn ip and adapter name functions
+	# source in vpn ip and adapter name functions
 	# shellcheck source=/dev/null
 	source utils.sh
 
@@ -524,15 +491,6 @@ function healthcheck_command() {
 						echo "[warn] Could not determine VPN adapter IP address"
 						exit_code=1
 					fi
-				fi
-
-				# Also verify the forwarded port is actually reachable from outside.
-				# This catches cases where the VPN tunnel is up but port forwarding
-				# is broken -- otherwise the healthcheck would pass (because the VPN
-				# adapter is healthy) while qbit's web UI and API are unreachable.
-				if ! check_incoming_port; then
-					echo "[warn] Incoming port healthcheck failed"
-					exit_code=1
 				fi
 
 			fi
